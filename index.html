@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>El Perrazaso POS</title>
+<style>
+:root{color-scheme:dark;--fondo:#15181c;--panel:#20252b;--linea:#343b44;--amarillo:#ffc629;--texto:#fff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--fondo);color:var(--texto);font:17px system-ui,sans-serif}
+button,input,select{font:inherit;color:inherit;border:1px solid var(--linea);background:var(--panel);border-radius:12px;padding:13px}
+button{cursor:pointer}
+button:disabled{opacity:.4}
+input,select{width:100%;margin-bottom:10px}
+.pri{background:var(--amarillo);color:#1b1b1b;border:0;font-weight:700}
+.ancho{width:100%;margin-top:8px}
+nav{display:flex;gap:8px;padding:10px;background:var(--panel);overflow-x:auto;white-space:nowrap}
+nav .activo{background:var(--amarillo);color:#1b1b1b}
+main{padding:12px}
+.venta{display:grid;grid-template-columns:3fr 2fr;gap:12px}
+@media(max-width:700px){.venta{grid-template-columns:1fr}}
+.cuadros{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px}
+.cuadro{min-height:120px;border:0;font-weight:700;display:flex;flex-direction:column;justify-content:space-between;text-align:left}
+.panel{background:var(--panel);border-radius:14px;padding:14px}
+.fila{display:flex;gap:8px;align-items:center;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--linea)}
+.fila span{flex:1}
+.caja{max-width:420px;margin:auto}
+dialog{background:var(--panel);color:var(--texto);border:0;border-radius:16px;width:min(92vw,420px)}
+dialog::backdrop{background:#000a}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<dialog id="d"></dialog>
+<script type="module">
+import {initializeApp} from "https://www.gstatic.com/firebasejs/12.0.0/firebase-app.js";
+import {getAuth,signInWithEmailAndPassword,onAuthStateChanged,signOut} from "https://www.gstatic.com/firebasejs/12.0.0/firebase-auth.js";
+import {initializeFirestore,persistentLocalCache,collection,doc,setDoc,deleteDoc,onSnapshot,query,orderBy,limit} from "https://www.gstatic.com/firebasejs/12.0.0/firebase-firestore.js";
+
+const app=initializeApp({apiKey:"AIzaSyCHklto_6dX0soVpOPyZp3ocpQmhR92kSg",authDomain:"perrazaso-pos.firebaseapp.com",projectId:"perrazaso-pos",storageBucket:"perrazaso-pos.firebasestorage.app",messagingSenderId:"1079782227333",appId:"1:1079782227333:web:30140783154e4fb88a98ec"});
+const auth=getAuth(app), db=initializeFirestore(app,{localCache:persistentLocalCache()});
+const col=n=>collection(db,'tiendas','principal',n);
+const $=id=>document.getElementById(id);
+const plata=v=>'$'+Number(v).toLocaleString('es-CO');
+const esc=s=>String(s).replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';');
+const fallo=e=>alert('No se pudo completar. Revisa las reglas y la conexión.\n'+e.code);
+const guardar=(c,id,datos)=>{setDoc(id?doc(col(c),id):doc(col(c)),datos).catch(fallo)};
+const total=()=>ticket.items.reduce((s,i)=>s+i.p*i.q,0);
+const vacio=()=>({items:[],tipo:'Comer dentro',nom:'',id:null});
+let articulos=[],tickets=[],ventas=[],vista='ventas',ticket=vacio(),cat='',parar=[];
+
+onAuthStateChanged(auth,u=>{
+ parar.forEach(f=>f());parar=[];
+ if(!u){$('app').innerHTML=`<main class="caja"><h1>El Perrazaso</h1><input id="correo" type="email" placeholder="Correo"><input id="clave" type="password" placeholder="Contraseña"><button class="pri ancho" data-a="entrar">Entrar</button></main>`;return}
+ const oir=(q,f)=>parar.push(onSnapshot(q,s=>{f(s.docs.map(d=>({...d.data(),id:d.id})));pintar()},fallo));
+ oir(col('articulos'),x=>articulos=x.sort((a,b)=>a.n.localeCompare(b.n)));
+ oir(col('tickets'),x=>tickets=x);
+ oir(query(col('ventas'),orderBy('fecha','desc'),limit(50)),x=>ventas=x);
+ pintar();
+});
+
+function pintar(){
+ const menu=[['ventas','Ventas'],['abiertos',`Tickets abiertos (${tickets.length})`],['recibos','Recibos'],['articulos','Artículos']];
+ let h='';
+ if(vista==='ventas'){
+  const cats=[...new Set(articulos.map(a=>a.c).filter(Boolean))];
+  h=`<div class="venta"><div><select id="cat"><option value="">Todos los artículos</option>${cats.map(c=>`<option ${c===cat?'selected':''}>${esc(c)}</option>`).join('')}</select><div class="cuadros">${articulos.filter(a=>!cat||a.c===cat).map(a=>`<button class="cuadro" style="background:${a.k}" data-add="${a.id}"><span>${esc(a.n)}</span><span>${plata(a.p)}</span></button>`).join('')||'<p>Crea tu primer producto en Artículos.</p>'}</div></div>
+  <div class="panel"><select id="tipo">${['Comer dentro','Para llevar','A domicilio'].map(t=>`<option ${t===ticket.tipo?'selected':''}>${t}</option>`).join('')}</select>${ticket.items.map((i,x)=>`<div class="fila"><span>${esc(i.n)} x ${i.q}</span>${plata(i.p*i.q)}<button data-menos="${x}">−</button><button data-mas="${x}">+</button></div>`).join('')}<div class="fila"><b>Total</b><b>${plata(total())}</b></div><button class="ancho" data-a="pedirNombre" ${total()?'':'disabled'}>Guardar ticket</button><button class="pri ancho" data-a="cobrar" ${total()?'':'disabled'}>Cobrar ${plata(total())}</button></div></div>`;
+ }
+ if(vista==='abiertos')h=tickets.map(t=>`<div class="fila"><span>${esc(t.nom)}</span><button data-abrir="${t.id}">Abrir</button></div>`).join('')||'<p>No hay tickets abiertos.</p>';
+ if(vista==='recibos')h=ventas.map(v=>`<div class="fila"><span>${new Date(v.fecha).toLocaleString('es-CO')}<br><small>${esc(v.items.map(i=>i.q+' '+i.n).join(', '))} (${v.metodo}, ${v.tipo})</small></span><b>${plata(v.total)}</b></div>`).join('')||'<p>Aún no hay ventas.</p>';
+ if(vista==='articulos')h=`<button class="pri" data-a="nuevo">+ Crear artículo</button>${articulos.map(a=>`<div class="fila"><span>${esc(a.n)}<br><small>${esc(a.c)}</small></span>${plata(a.p)}<button data-editar="${a.id}">Editar</button></div>`).join('')}`;
+ $('app').innerHTML=`<nav>${menu.map(([v,t])=>`<button class="${v===vista?'activo':''}" data-vista="${v}">${t}</button>`).join('')}<button data-a="salir">Cerrar sesión</button></nav><main>${h}</main>`;
+}
+
+const abrir=h=>{$('d').innerHTML=h;$('d').showModal()};
+const volver='<button class="ancho" data-a="cerrar">Volver</button>';
+function formulario(a={n:'',c:'',p:'',costo:0,k:'#c62828'}){
+ const colores=[['#c62828','Rojo'],['#ad1457','Fucsia'],['#ef6c00','Naranja'],['#827717','Oliva'],['#2e7d32','Verde'],['#1565c0','Azul'],['#6a1b9a','Morado'],['#616161','Gris']];
+ abrir(`<h3>Artículo</h3><input id="n" placeholder="Nombre" value="${esc(a.n)}"><input id="c" placeholder="Categoría" value="${esc(a.c)}"><input id="p" type="number" min="0" placeholder="Precio" value="${a.p}"><label>Coste<input id="costo" type="number" min="0" value="${a.costo}"></label><select id="k">${colores.map(([v,t])=>`<option value="${v}" ${v===a.k?'selected':''}>${t}</option>`).join('')}</select><button class="pri ancho" data-a="guardarArt" data-id="${a.id||''}">Guardar</button>${a.id?`<button class="ancho" data-a="borrar" data-id="${a.id}">Eliminar</button>`:''}${volver}`);
+}
+
+document.addEventListener('change',e=>{if(e.target.id==='cat'){cat=e.target.value;pintar()}if(e.target.id==='tipo')ticket.tipo=e.target.value});
+document.addEventListener('click',e=>{
+ const b=e.target.closest('button');if(!b)return;const x=b.dataset;
+ if(x.vista){vista=x.vista;pintar()}
+ if(x.add){const a=articulos.find(a=>a.id===x.add),i=ticket.items.find(i=>i.id===a.id);if(i)i.q++;else ticket.items.push({id:a.id,n:a.n,p:a.p,costo:a.costo,c:a.c,q:1});pintar()}
+ if(x.mas){ticket.items[x.mas].q++;pintar()}
+ if(x.menos){if(!--ticket.items[x.menos].q)ticket.items.splice(x.menos,1);pintar()}
+ if(x.abrir){if(ticket.items.length)return alert('Primero guarda o cobra el pedido que está en pantalla.');ticket=structuredClone(tickets.find(t=>t.id===x.abrir));vista='ventas';pintar()}
+ if(x.editar)formulario(articulos.find(a=>a.id===x.editar));
+ const a=x.a;
+ if(a==='entrar')signInWithEmailAndPassword(auth,$('correo').value,$('clave').value).catch(()=>alert('No pudimos entrar. Revisa correo y contraseña.'));
+ if(a==='salir')signOut(auth);
+ if(a==='cerrar')$('d').close();
+ if(a==='nuevo')formulario();
+ if(a==='guardarArt'){const n=$('n').value.trim(),p=Number($('p').value);if(!n||!(p>0))return alert('Escribe el nombre y un precio mayor que 0.');guardar('articulos',x.id,{n,c:$('c').value.trim(),p,costo:Number($('costo').value),k:$('k').value});$('d').close()}
+ if(a==='borrar'&&confirm('¿Eliminar este artículo?')){deleteDoc(doc(col('articulos'),x.id)).catch(fallo);$('d').close()}
+ if(a==='pedirNombre')abrir(`<h3>Guardar ticket</h3><input id="nom" placeholder="Ejemplo: Mesa 1" value="${esc(ticket.nom)}"><button class="pri ancho" data-a="guardarTicket">Guardar</button>${volver}`);
+ if(a==='guardarTicket'){const {id,...datos}=ticket;guardar('tickets',id,{...datos,nom:$('nom').value.trim()||'Ticket '+new Date().toLocaleTimeString('es-CO')});ticket=vacio();$('d').close();pintar()}
+ if(a==='cobrar')abrir(`<h2>${plata(total())}</h2><label>Efectivo recibido<input id="rec" type="number" value="${total()}"></label><button class="pri ancho" data-a="pagar" data-m="Efectivo">Efectivo</button><button class="ancho" data-a="pagar" data-m="Transferencia">Transferencia</button>${volver}`);
+ if(a==='pagar'){const t=total(),r=x.m==='Efectivo'?Number($('rec').value):t;if(r<t)return alert('Faltan '+plata(t-r));
+  guardar('ventas',null,{items:ticket.items,total:t,tipo:ticket.tipo,metodo:x.m,fecha:Date.now()});
+  if(ticket.id)deleteDoc(doc(col('tickets'),ticket.id)).catch(fallo);
+  ticket=vacio();pintar();$('d').innerHTML=`<p>Venta registrada. Cambio:</p><h1>${plata(r-t)}</h1><button class="pri ancho" data-a="cerrar">Nueva venta</button>`}
+});
+</script>
+</body>
+</html>
