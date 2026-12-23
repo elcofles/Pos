@@ -63,7 +63,29 @@ const plata=v=>'$'+Number(v).toLocaleString('es-CO');
 const esc=s=>String(s).replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';');
 const fallo=e=>alert('No se pudo completar. Revisa las reglas y la conexión.\n'+e.code);
 const guardar=(c,id,datos)=>{setDoc(id?doc(col(c),id):doc(col(c)),datos).catch(fallo)};
-const total=()=>ticket.items.reduce((s,i)=>s+i.p*i.q,0);
+const sub=()=>ticket.items.reduce((s,i)=>s+i.p*i.q,0);
+const total=()=>Math.round(sub()*(1-(ticket.desc?.pct||0)/100));
+const L={categorias:['Categorías',[['n','Nombre']]],modificadores:['Modificadores',[['n','Nombre'],['p','Precio adicional','number']]],descuentos:['Descuentos',[['n','Nombre'],['pct','Porcentaje','number']]],clientes:['Clientes',[['n','Nombre'],['tel','Celular'],['dir','Dirección'],['nota','Nota']]],metodos:['Métodos de pago',[['n','Nombre']]],tipos:['Tipos de pedido',[['n','Nombre']]]};
+const E=Object.fromEntries(Object.keys(L).map(k=>[k,[]]));
+const tipos=()=>['Comer dentro','Para llevar','A domicilio',...E.tipos.map(t=>t.n)];
+const metodos=()=>['Efectivo','Transferencia',...E.metodos.map(t=>t.n)];
+const suma=(l,f)=>l.reduce((s,x)=>s+f(x),0);
+const linea=(a,b)=>`<div class="fila"><span>${a}</span><b>${b}</b></div>`;
+let turnos=[],periodo='hoy';
+function vistaTurno(){
+ const t=turnos.find(t=>!t.cierre),hist=turnos.filter(t=>t.cierre).sort((a,b)=>b.inicio-a.inicio).map(t=>linea(new Date(t.inicio).toLocaleString('es-CO')+'<br><small>Contado '+plata(t.contado)+'</small>','Diferencia '+plata(t.contado-t.teorico))).join('');
+ if(!t)return `<label>Fondo de caja<input id="fondo" type="number" min="0"></label><button class="pri ancho" data-a="abrirTurno">Abrir turno</button><h3>Historial</h3>${hist}`;
+ const v=ventas.filter(v=>v.fecha>=t.inicio),ef=suma(v.filter(v=>v.metodo==='Efectivo'),v=>v.total),re=ventas.filter(v=>v.reembolsada>=t.inicio),ree=suma(re.filter(v=>v.metodo==='Efectivo'),v=>v.total),ent=t.entradas||0,sal=t.salidas||0,teo=t.fondo+ef-ree+ent-sal;
+ return `<h3>Cajón de efectivo</h3>${linea('Fondo de caja',plata(t.fondo))+linea('Cobros en efectivo',plata(ef))+linea('Reembolsos en efectivo',plata(ree))+linea('Depositado',plata(ent))+linea('Pagos/Salidas',plata(sal))+linea('Efectivo teórico',plata(teo))}<h3>Resumen de ventas</h3>${linea('Ventas brutas',plata(suma(v,v=>v.total+(v.descuento||0))))+linea('Reembolsos',plata(suma(re,v=>v.total)))+linea('Descuentos',plata(suma(v,v=>v.descuento||0)))}<h3>Gestión de tesorería</h3><input id="mov" type="number" min="0" placeholder="Valor"><div class="dos"><button data-a="mov" data-m="entradas">Entrada</button><button data-a="mov" data-m="salidas">Salida</button></div><input id="contado" type="number" min="0" placeholder="Efectivo contado"><button class="pri ancho" data-a="cerrarTurno" data-teo="${teo}">Cerrar el turno</button>`;
+}
+function vistaInformes(){
+ const hoy=new Date().setHours(0,0,0,0),dia=864e5;
+ const [de,hasta]={hoy:[hoy,Infinity],ayer:[hoy-dia,hoy],semana:[hoy-6*dia,Infinity],mes:[hoy-29*dia,Infinity]}[periodo];
+ const todas=ventas.filter(v=>v.fecha>=de&&v.fecha<hasta),v=todas.filter(v=>!v.reembolsada),items=v.flatMap(v=>v.items.map(i=>({...i,neto:i.p*i.q*(1-(v.desc?.pct||0)/100)})));
+ const grupo=(titulo,l,clave,valor)=>{const g={};l.forEach(x=>{const k=clave(x);if(k)g[k]=(g[k]||0)+valor(x)});return `<h3>${titulo}</h3>`+(Object.entries(g).sort((a,b)=>b[1]-a[1]).map(([k,n])=>linea(esc(k),plata(Math.round(n)))).join('')||'<p>Sin datos.</p>')};
+ const netas=suma(v,v=>v.total);
+ return `<select id="periodo">${[['hoy','Hoy'],['ayer','Ayer'],['semana','Últimos 7 días'],['mes','Últimos 30 días']].map(([k,t])=>`<option value="${k}" ${k===periodo?'selected':''}>${t}</option>`).join('')}</select>${linea('Ventas brutas',plata(suma(todas,v=>v.total+(v.descuento||0))))+linea('Reembolsos',plata(suma(todas.filter(v=>v.reembolsada),v=>v.total)))+linea('Descuentos',plata(suma(v,v=>v.descuento||0)))+linea('Ventas netas',plata(netas))+linea('Ganancia',plata(Math.round(netas-suma(items,i=>(i.costo||0)*i.q))))}${grupo('Por artículo',items,i=>i.n,i=>i.neto)+grupo('Por categoría',items,i=>i.c||'Sin categoría',i=>i.neto)+grupo('Por tipo de pago',v,v=>v.metodo,v=>v.total)+grupo('Por modificador',items.flatMap(i=>(i.mods||[]).map(m=>({...m,q:i.q}))),m=>m.n,m=>m.p*m.q)+grupo('Descuentos aplicados',v,v=>v.desc?.n,v=>v.descuento)}`;
+}
 const vacio=()=>({items:[],tipo:'Comer dentro',nom:'',id:null});
 let articulos=[],tickets=[],ventas=[],vista='ventas',ticket=vacio(),cat='',parar=[],foto='',verTicket=false,recibo={},ultima=null;
 const fondo=a=>a.img?`url(${a.img})`:a.k;
@@ -74,29 +96,34 @@ onAuthStateChanged(auth,u=>{
  const oir=(q,f)=>parar.push(onSnapshot(q,s=>{f(s.docs.map(d=>({...d.data(),id:d.id})));pintar()},fallo));
  oir(col('articulos'),x=>articulos=x.sort((a,b)=>a.n.localeCompare(b.n)));
  oir(col('tickets'),x=>tickets=x);
+ oir(col('turnos'),x=>turnos=x);
+ Object.keys(L).forEach(k=>oir(col(k),x=>E[k]=x));
  oir(col('config'),x=>recibo=x.find(d=>d.id==='recibo')||{});
- oir(query(col('ventas'),orderBy('fecha','desc'),limit(50)),x=>ventas=x);
+ oir(query(col('ventas'),orderBy('fecha','desc'),limit(1000)),x=>ventas=x);
  pintar();
 });
 
 function pintar(){
- const menu=[['ventas','Ventas'],['abiertos',`Tickets abiertos (${tickets.length})`],['recibos','Recibos'],['articulos','Artículos'],['config','Recibo']];
+ const menu=[['ventas','🛒 Ventas'],['abiertos','🎫 Tickets abiertos'],['recibos','🧾 Recibos'],['turno','🕒 Turno'],['informes','📊 Informes'],['articulos','☰ Artículos'],...Object.entries(L).map(([k,v])=>[k,'▫️ '+v[0]]),['config','⚙️ Recibo']];
  let h='';
  if(vista==='ventas'){
   const cats=[...new Set(articulos.map(a=>a.c).filter(Boolean))];
   h=`<div class="venta"><div><select id="cat"><option value="">Todos los artículos</option>${cats.map(c=>`<option ${c===cat?'selected':''}>${esc(c)}</option>`).join('')}</select><div class="cuadros">${articulos.filter(a=>!cat||a.c===cat).map(a=>`<button class="cuadro" data-add="${a.id}"><i style="background:${fondo(a)} center/cover"></i><span>${esc(a.n)}</span><b>${plata(a.p)}</b></button>`).join('')||'<p>Crea tu primer producto en Artículos.</p>'}</div></div>
-  <div class="panel"><div class="dos"><button class="pri" data-a="pedirNombre" ${total()?'':'disabled'}>Guardar</button><button class="pri" data-a="cobrar" ${total()?'':'disabled'}>Cobrar<br>${plata(total())}</button></div><details ${verTicket||innerWidth>700?'open':''}><summary>Ticket (${ticket.items.reduce((s,i)=>s+i.q,0)})</summary><select id="tipo">${['Comer dentro','Para llevar','A domicilio'].map(t=>`<option ${t===ticket.tipo?'selected':''}>${t}</option>`).join('')}</select>${ticket.items.map((i,x)=>`<div class="fila"><span>${esc(i.n)} x ${i.q}</span>${plata(i.p*i.q)}<button data-menos="${x}">−</button><button data-mas="${x}">+</button></div>`).join('')}<div class="fila"><b>Total</b><b>${plata(total())}</b></div></details></div></div>`;
+  <div class="panel"><div class="dos"><button class="pri" data-a="pedirNombre" ${total()?'':'disabled'}>Guardar</button><button class="pri" data-a="cobrar" ${total()?'':'disabled'}>Cobrar<br>${plata(total())}</button></div><details ${verTicket||innerWidth>700?'open':''}><summary>Ticket (${ticket.items.reduce((s,i)=>s+i.q,0)})</summary><select id="tipo">${tipos().map(t=>`<option ${t===ticket.tipo?'selected':''}>${t}</option>`).join('')}</select><select id="desc"><option value="">Sin descuento</option>${E.descuentos.map(d=>`<option value="${d.id}" ${ticket.desc?.id===d.id?'selected':''}>${esc(d.n)} (${d.pct}%)</option>`).join('')}</select>${ticket.items.map((i,x)=>`<div class="fila"><span>${esc(i.n)} x ${i.q}</span>${plata(i.p*i.q)}<button data-mod="${x}">Extra</button><button data-menos="${x}">−</button><button data-mas="${x}">+</button></div>`).join('')}<div class="fila"><b>Total</b><b>${plata(total())}</b></div></details></div></div>`;
  }
  if(vista==='abiertos')h=tickets.map(t=>`<div class="fila"><span>${esc(t.nom)}</span><button data-abrir="${t.id}">Abrir</button></div>`).join('')||'<p>No hay tickets abiertos.</p>';
- if(vista==='recibos')h=ventas.map(v=>`<div class="fila"><span>${new Date(v.fecha).toLocaleString('es-CO')}<br><small>${esc(v.items.map(i=>i.q+' '+i.n).join(', '))} (${v.metodo}, ${v.tipo})</small></span><b>${plata(v.total)}</b><button data-imp="${v.id}">Imprimir</button></div>`).join('')||'<p>Aún no hay ventas.</p>';
+ if(vista==='recibos')h=ventas.map(v=>`<div class="fila"><span>${new Date(v.fecha).toLocaleString('es-CO')}<br><small>${esc(v.items.map(i=>i.q+' '+i.n).join(', '))} (${v.metodo}, ${v.tipo})</small></span><b>${plata(v.total)}</b><button data-imp="${v.id}">Imprimir</button>${v.reembolsada?'<small>Reembolsada</small>':`<button data-reem="${v.id}">Reembolsar</button>`}</div>`).join('')||'<p>Aún no hay ventas.</p>';
  if(vista==='articulos')h=`<button class="pri" data-a="nuevo">+ Crear artículo</button>${articulos.map(a=>`<div class="fila"><i class="mini" style="background:${fondo(a)} center/cover"></i><span>${esc(a.n)}<br><small>${esc(a.c)}</small></span>${plata(a.p)}<button data-editar="${a.id}">Editar</button></div>`).join('')}`;
  if(vista==='config')h=`<div class="caja"><label>Cabecera (nombre, NIT, dirección, teléfono)<textarea id="cab" rows="5" maxlength="500">${esc(recibo.cab||'')}</textarea></label><label>Pie de página<textarea id="pie" rows="3" maxlength="500">${esc(recibo.pie||'')}</textarea></label><label>Ancho del papel<select id="ancho"><option value="58">58 mm</option><option value="80" ${recibo.ancho==='80'?'selected':''}>80 mm</option></select></label><label>Tamaño de letra<select id="letra">${[['12','Pequeña'],['14','Mediana'],['16','Grande'],['19','Muy grande']].map(([v,t])=>`<option value="${v}" ${v===(recibo.letra||'14')?'selected':''}>${t}</option>`).join('')}</select></label><label>Grosor de letra<select id="grosor"><option value="400">Normal</option><option value="700" ${recibo.grosor==='700'?'selected':''}>Negrita</option></select></label><label>Margen a los lados (mm)<select id="margen">${['0','1','2','3','4'].map(v=>`<option ${v===(recibo.margen||'1')?'selected':''}>${v}</option>`).join('')}</select></label><button class="pri ancho" data-a="guardarRecibo">Guardar</button><button class="ancho" data-a="prueba">Imprimir prueba (guarda primero)</button></div>`;
- $('app').innerHTML=`<header><button data-a="menu" aria-label="Menú">☰</button><b>${{ventas:'Ventas',abiertos:'Tickets abiertos',recibos:'Recibos',articulos:'Artículos',config:'Datos del recibo'}[vista]}</b><button data-vista="abiertos">Tickets (${tickets.length})</button></header><nav><h2>El Perrazaso</h2>${menu.map(([v,t])=>`<button class="${v===vista?'activo':''}" data-vista="${v}">${t}</button>`).join('')}<button data-a="salir">Cerrar sesión</button></nav><main>${h}</main>`;
+ if(vista==='turno')h=`<div class="caja">${vistaTurno()}</div>`;
+ if(vista==='informes')h=vistaInformes();
+ if(L[vista])h=`<button class="pri" data-a="item">+ Crear</button>`+E[vista].map(x=>`<div class="fila"><span>${esc(x.n)}</span><button data-a="item" data-id="${x.id}">Editar</button><button data-a="quitar" data-id="${x.id}">Eliminar</button></div>`).join('');
+ $('app').innerHTML=`<header><button data-a="menu" aria-label="Menú">☰</button><b>${menu.find(m=>m[0]===vista)[1]}</b><button data-vista="abiertos">Tickets (${tickets.length})</button></header><nav><h2>El Perrazaso</h2>${menu.map(([v,t])=>`<button class="${v===vista?'activo':''}" data-vista="${v}">${t}</button>`).join('')}<button data-a="salir">Cerrar sesión</button></nav><main>${h}</main>`;
 }
 
 function imprimir(v){
  $('impr').style.width=(recibo.ancho==='80'?72:48)+'mm';
- $('impr').innerHTML=`<p>${esc(recibo.cab||'')}</p><hr>${new Date(v.fecha).toLocaleString('es-CO')}<br>${esc(v.tipo)}<hr>${v.items.map(i=>`<div><span>${i.q} x ${esc(i.n)}</span><span>${plata(i.p*i.q)}</span></div>`).join('')}<hr><div><b>TOTAL</b><b>${plata(v.total)}</b></div><div><span>${esc(v.metodo)}</span><span>${plata(v.recibido??v.total)}</span></div><div><span>Cambio</span><span>${plata((v.recibido??v.total)-v.total)}</span></div><p>${esc(recibo.pie||'')}</p>`;
+ $('impr').innerHTML=`<p>${esc(recibo.cab||'')}</p><hr>${new Date(v.fecha).toLocaleString('es-CO')}<br>${esc(v.tipo)}<hr>${v.items.map(i=>`<div><span>${i.q} x ${esc(i.n)}</span><span>${plata(i.p*i.q)}</span></div>`).join('')}<hr>${v.descuento?`<div><span>Descuento</span><span>-${plata(v.descuento)}</span></div>`:''}<div><b>TOTAL</b><b>${plata(v.total)}</b></div><div><span>${esc(v.metodo)}</span><span>${plata(v.recibido??v.total)}</span></div><div><span>Cambio</span><span>${plata((v.recibido??v.total)-v.total)}</span></div><p>${esc(recibo.pie||'')}</p>`;
  Object.assign($('impr').style,{fontSize:(recibo.letra||'14')+'px',fontWeight:recibo.grosor||'400',padding:'2mm '+(recibo.margen||'1')+'mm'});
  window.print();
 }
@@ -105,10 +132,10 @@ const volver='<button class="ancho" data-a="cerrar">Volver</button>';
 function formulario(a={n:'',c:'',p:'',costo:0,k:'#c62828'}){
  foto=a.img||'';
  const colores=[['#c62828','Rojo'],['#ad1457','Fucsia'],['#ef6c00','Naranja'],['#827717','Oliva'],['#2e7d32','Verde'],['#1565c0','Azul'],['#6a1b9a','Morado'],['#616161','Gris']];
- abrir(`<h3>Artículo</h3><input id="n" placeholder="Nombre" value="${esc(a.n)}"><input id="c" placeholder="Categoría" value="${esc(a.c)}"><input id="p" type="number" min="0" placeholder="Precio" value="${a.p}"><label>Coste<input id="costo" type="number" min="0" value="${a.costo}"></label><label>Foto del producto<input id="foto" type="file" accept="image/*"></label><img id="vistaFoto" src="${foto}" alt="" style="max-width:100%;max-height:160px;display:block"><button class="ancho" data-a="quitarFoto">Quitar foto</button><label>Color (si no hay foto)</label><select id="k">${colores.map(([v,t])=>`<option value="${v}" ${v===a.k?'selected':''}>${t}</option>`).join('')}</select><button class="pri ancho" data-a="guardarArt" data-id="${a.id||''}">Guardar</button>${a.id?`<button class="ancho" data-a="borrar" data-id="${a.id}">Eliminar</button>`:''}${volver}`);
+ abrir(`<h3>Artículo</h3><input id="n" placeholder="Nombre" value="${esc(a.n)}"><input id="c" list="cats" placeholder="Categoría" value="${esc(a.c)}"><datalist id="cats">${E.categorias.map(c=>`<option value="${esc(c.n)}">`).join('')}</datalist><input id="p" type="number" min="0" placeholder="Precio" value="${a.p}"><label>Coste<input id="costo" type="number" min="0" value="${a.costo}"></label><label>Foto del producto<input id="foto" type="file" accept="image/*"></label><img id="vistaFoto" src="${foto}" alt="" style="max-width:100%;max-height:160px;display:block"><button class="ancho" data-a="quitarFoto">Quitar foto</button><label>Color (si no hay foto)</label><select id="k">${colores.map(([v,t])=>`<option value="${v}" ${v===a.k?'selected':''}>${t}</option>`).join('')}</select><button class="pri ancho" data-a="guardarArt" data-id="${a.id||''}">Guardar</button>${a.id?`<button class="ancho" data-a="borrar" data-id="${a.id}">Eliminar</button>`:''}${volver}`);
 }
 
-document.addEventListener('change',e=>{if(e.target.id==='cat'){cat=e.target.value;pintar()}if(e.target.id==='tipo')ticket.tipo=e.target.value});
+document.addEventListener('change',e=>{if(e.target.id==='cat'){cat=e.target.value;pintar()}if(e.target.id==='tipo')ticket.tipo=e.target.value;if(e.target.id==='desc'){ticket.desc=E.descuentos.find(d=>d.id===e.target.value)||null;pintar()}if(e.target.id==='periodo'){periodo=e.target.value;pintar()}});
 document.addEventListener('toggle',e=>{verTicket=e.target.open},true);
 document.addEventListener('change',async e=>{
  if(e.target.id!=='foto'||!e.target.files[0])return;
@@ -122,7 +149,7 @@ document.addEventListener('click',e=>{
  if(x.vista){vista=x.vista;document.body.classList.remove('menu');pintar()}
  if(x.a==='menu')return document.body.classList.toggle('menu');
  if(!b.closest('nav'))document.body.classList.remove('menu');
- if(x.add){const a=articulos.find(a=>a.id===x.add),i=ticket.items.find(i=>i.id===a.id);if(i)i.q++;else ticket.items.push({id:a.id,n:a.n,p:a.p,costo:a.costo,c:a.c,q:1});pintar()}
+ if(x.add){const a=articulos.find(a=>a.id===x.add),i=ticket.items.find(i=>i.id===a.id&&!i.mods);if(i)i.q++;else ticket.items.push({id:a.id,n:a.n,p:a.p,costo:a.costo,c:a.c,q:1});pintar()}
  if(x.mas){ticket.items[x.mas].q++;pintar()}
  if(x.menos){if(!--ticket.items[x.menos].q)ticket.items.splice(x.menos,1);pintar()}
  if(x.abrir){if(ticket.items.length)return alert('Primero guarda o cobra el pedido que está en pantalla.');ticket=structuredClone(tickets.find(t=>t.id===x.abrir));vista='ventas';pintar()}
@@ -132,6 +159,16 @@ document.addEventListener('click',e=>{
  if(a==='salir')signOut(auth);
  if(a==='cerrar')$('d').close();
  if(a==='nuevo')formulario();
+ if(x.mod)abrir('<h3>Modificadores</h3>'+(E.modificadores.map(m=>`<button class="ancho" data-a="ponerMod" data-l="${x.mod}" data-id="${m.id}">${esc(m.n)} +${plata(m.p)}</button>`).join('')||'<p>Créalos primero en el menú Modificadores.</p>')+volver);
+ if(a==='ponerMod'){const i=ticket.items[x.l],m=E.modificadores.find(m=>m.id===x.id);i.n+=' + '+m.n;i.p+=m.p;i.mods=[...(i.mods||[]),{n:m.n,p:m.p}];$('d').close();pintar()}
+ if(a==='item'){const o=E[vista].find(o=>o.id===x.id)||{};abrir(`<h3>${L[vista][0]}</h3>${L[vista][1].map(([k,t,tp])=>`<label>${t}<input id="f_${k}" type="${tp||'text'}" value="${esc(o[k]??'')}"></label>`).join('')}<button class="pri ancho" data-a="guardarItem" data-id="${x.id||''}">Guardar</button>${volver}`)}
+ if(a==='guardarItem'){const o=Object.fromEntries(L[vista][1].map(([k,,tp])=>[k,tp?Number($('f_'+k).value):$('f_'+k).value.trim()]));if(!o.n)return alert('Escribe el nombre.');if(o.pct<0||o.pct>100)return alert('El porcentaje va de 0 a 100.');guardar(vista,x.id,o);$('d').close()}
+ if(a==='quitar'&&confirm('¿Eliminar?'))deleteDoc(doc(col(vista),x.id)).catch(fallo);
+ if(x.reem&&confirm('¿Reembolsar esta venta completa?')){const {id,...v}=ventas.find(v=>v.id===x.reem);guardar('ventas',id,{...v,reembolsada:Date.now()})}
+ if(a==='abrirTurno')guardar('turnos',null,{inicio:Date.now(),fondo:Number($('fondo').value)});
+ if(a==='mov'||a==='cerrarTurno'){const {id,...t}=turnos.find(t=>!t.cierre);
+  if(a==='mov'){const n=Number($('mov').value);if(!(n>0))return alert('Escribe un valor.');guardar('turnos',id,{...t,[x.m]:(t[x.m]||0)+n})}
+  else{if($('contado').value==='')return alert('Cuenta el efectivo y escríbelo.');guardar('turnos',id,{...t,cierre:Date.now(),contado:Number($('contado').value),teorico:Number(x.teo)})}}
  if(x.imp)imprimir(ventas.find(v=>v.id===x.imp));
  if(a==='prueba')imprimir({fecha:Date.now(),tipo:'Comer dentro',metodo:'Efectivo',total:30000,recibido:30000,items:[{n:'Perro clásico',p:13000,q:1},{n:'Hamburguesa clásica',p:17000,q:1}]});
  if(a==='imprimirUltima')imprimir(ultima);
@@ -141,9 +178,9 @@ document.addEventListener('click',e=>{
  if(a==='borrar'&&confirm('¿Eliminar este artículo?')){deleteDoc(doc(col('articulos'),x.id)).catch(fallo);$('d').close()}
  if(a==='pedirNombre')abrir(`<h3>Guardar ticket</h3><input id="nom" placeholder="Ejemplo: Mesa 1" value="${esc(ticket.nom)}"><button class="pri ancho" data-a="guardarTicket">Guardar</button>${volver}`);
  if(a==='guardarTicket'){const {id,...datos}=ticket;guardar('tickets',id,{...datos,nom:$('nom').value.trim()||'Ticket '+new Date().toLocaleTimeString('es-CO')});ticket=vacio();$('d').close();pintar()}
- if(a==='cobrar')abrir(`<h2>${plata(total())}</h2><label>Efectivo recibido<input id="rec" type="number" value="${total()}"></label><button class="pri ancho" data-a="pagar" data-m="Efectivo">Efectivo</button><button class="ancho" data-a="pagar" data-m="Transferencia">Transferencia</button>${volver}`);
+ if(a==='cobrar')abrir(`<h2>${plata(total())}</h2><select id="cli"><option value="">Sin cliente</option>${E.clientes.map(c=>`<option>${esc(c.n)}</option>`).join('')}</select><label>Efectivo recibido<input id="rec" type="number" value="${total()}"></label>${metodos().map(m=>`<button class="ancho" data-a="pagar" data-m="${esc(m)}">${esc(m)}</button>`).join('')}${volver}`);
  if(a==='pagar'){const t=total(),r=x.m==='Efectivo'?Number($('rec').value):t;if(r<t)return alert('Faltan '+plata(t-r));
-  ultima={items:ticket.items,total:t,recibido:r,tipo:ticket.tipo,metodo:x.m,fecha:Date.now()};
+  ultima={items:ticket.items,total:t,recibido:r,tipo:ticket.tipo,metodo:x.m,fecha:Date.now(),desc:ticket.desc||null,descuento:sub()-t,cliente:$('cli').value};
   guardar('ventas',null,ultima);
   if(ticket.id)deleteDoc(doc(col('tickets'),ticket.id)).catch(fallo);
   ticket=vacio();pintar();$('d').innerHTML=`<p>Venta registrada. Cambio:</p><h1>${plata(r-t)}</h1><button class="ancho" data-a="imprimirUltima">Imprimir recibo</button><button class="pri ancho" data-a="cerrar">Nueva venta</button>`}
