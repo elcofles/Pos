@@ -41,7 +41,8 @@ dialog{background:var(--panel);color:var(--texto);border:1px solid var(--linea);
 dialog::backdrop{background:#000b}
 textarea{width:100%;font:inherit;color:inherit;background:#424242;border:1px solid var(--linea);border-radius:6px;padding:10px;margin-bottom:10px}
 #impr{display:none;font:12px monospace;color:#000;padding:2mm;white-space:pre-wrap;overflow-wrap:anywhere}
-#impr p{margin:4px 0;text-align:center}#impr div{display:flex;justify-content:space-between;gap:6px}#impr hr{border:0;border-top:1px dashed #000}
+#impr p{margin:4px 0;text-align:center}#impr div{display:flex;justify-content:space-between;gap:6px}#impr span:last-child,#impr b:last-child{white-space:nowrap;flex:none}#impr span:first-child{min-width:0}
+#impr hr{border:0;border-top:1px dashed #000}
 @media print{@page{margin:0}body{background:#fff}body>*{display:none!important}body>#impr{display:block!important}}
 </style>
 </head>
@@ -89,13 +90,14 @@ function pintar(){
  if(vista==='abiertos')h=tickets.map(t=>`<div class="fila"><span>${esc(t.nom)}</span><button data-abrir="${t.id}">Abrir</button></div>`).join('')||'<p>No hay tickets abiertos.</p>';
  if(vista==='recibos')h=ventas.map(v=>`<div class="fila"><span>${new Date(v.fecha).toLocaleString('es-CO')}<br><small>${esc(v.items.map(i=>i.q+' '+i.n).join(', '))} (${v.metodo}, ${v.tipo})</small></span><b>${plata(v.total)}</b><button data-imp="${v.id}">Imprimir</button></div>`).join('')||'<p>Aún no hay ventas.</p>';
  if(vista==='articulos')h=`<button class="pri" data-a="nuevo">+ Crear artículo</button>${articulos.map(a=>`<div class="fila"><i class="mini" style="background:${fondo(a)} center/cover"></i><span>${esc(a.n)}<br><small>${esc(a.c)}</small></span>${plata(a.p)}<button data-editar="${a.id}">Editar</button></div>`).join('')}`;
- if(vista==='config')h=`<div class="caja"><label>Cabecera (nombre, NIT, dirección, teléfono)<textarea id="cab" rows="5" maxlength="500">${esc(recibo.cab||'')}</textarea></label><label>Pie de página<textarea id="pie" rows="3" maxlength="500">${esc(recibo.pie||'')}</textarea></label><label>Ancho del papel<select id="ancho"><option value="58">58 mm</option><option value="80" ${recibo.ancho==='80'?'selected':''}>80 mm</option></select></label><button class="pri ancho" data-a="guardarRecibo">Guardar</button></div>`;
+ if(vista==='config')h=`<div class="caja"><label>Cabecera (nombre, NIT, dirección, teléfono)<textarea id="cab" rows="5" maxlength="500">${esc(recibo.cab||'')}</textarea></label><label>Pie de página<textarea id="pie" rows="3" maxlength="500">${esc(recibo.pie||'')}</textarea></label><label>Ancho del papel<select id="ancho"><option value="58">58 mm</option><option value="80" ${recibo.ancho==='80'?'selected':''}>80 mm</option></select></label><label>Tamaño de letra<select id="letra">${[['12','Pequeña'],['14','Mediana'],['16','Grande'],['19','Muy grande']].map(([v,t])=>`<option value="${v}" ${v===(recibo.letra||'14')?'selected':''}>${t}</option>`).join('')}</select></label><label>Grosor de letra<select id="grosor"><option value="400">Normal</option><option value="700" ${recibo.grosor==='700'?'selected':''}>Negrita</option></select></label><label>Margen a los lados (mm)<select id="margen">${['0','1','2','3','4'].map(v=>`<option ${v===(recibo.margen||'1')?'selected':''}>${v}</option>`).join('')}</select></label><button class="pri ancho" data-a="guardarRecibo">Guardar</button><button class="ancho" data-a="prueba">Imprimir prueba (guarda primero)</button></div>`;
  $('app').innerHTML=`<header><button data-a="menu" aria-label="Menú">☰</button><b>${{ventas:'Ventas',abiertos:'Tickets abiertos',recibos:'Recibos',articulos:'Artículos',config:'Datos del recibo'}[vista]}</b><button data-vista="abiertos">Tickets (${tickets.length})</button></header><nav><h2>El Perrazaso</h2>${menu.map(([v,t])=>`<button class="${v===vista?'activo':''}" data-vista="${v}">${t}</button>`).join('')}<button data-a="salir">Cerrar sesión</button></nav><main>${h}</main>`;
 }
 
 function imprimir(v){
  $('impr').style.width=(recibo.ancho==='80'?72:48)+'mm';
  $('impr').innerHTML=`<p>${esc(recibo.cab||'')}</p><hr>${new Date(v.fecha).toLocaleString('es-CO')}<br>${esc(v.tipo)}<hr>${v.items.map(i=>`<div><span>${i.q} x ${esc(i.n)}</span><span>${plata(i.p*i.q)}</span></div>`).join('')}<hr><div><b>TOTAL</b><b>${plata(v.total)}</b></div><div><span>${esc(v.metodo)}</span><span>${plata(v.recibido??v.total)}</span></div><div><span>Cambio</span><span>${plata((v.recibido??v.total)-v.total)}</span></div><p>${esc(recibo.pie||'')}</p>`;
+ Object.assign($('impr').style,{fontSize:(recibo.letra||'14')+'px',fontWeight:recibo.grosor||'400',padding:'2mm '+(recibo.margen||'1')+'mm'});
  window.print();
 }
 const abrir=h=>{$('d').innerHTML=h;$('d').showModal()};
@@ -131,8 +133,9 @@ document.addEventListener('click',e=>{
  if(a==='cerrar')$('d').close();
  if(a==='nuevo')formulario();
  if(x.imp)imprimir(ventas.find(v=>v.id===x.imp));
+ if(a==='prueba')imprimir({fecha:Date.now(),tipo:'Comer dentro',metodo:'Efectivo',total:30000,recibido:30000,items:[{n:'Perro clásico',p:13000,q:1},{n:'Hamburguesa clásica',p:17000,q:1}]});
  if(a==='imprimirUltima')imprimir(ultima);
- if(a==='guardarRecibo'){guardar('config','recibo',{cab:$('cab').value,pie:$('pie').value,ancho:$('ancho').value});alert('Guardado.')}
+ if(a==='guardarRecibo'){guardar('config','recibo',{cab:$('cab').value,pie:$('pie').value,ancho:$('ancho').value,letra:$('letra').value,grosor:$('grosor').value,margen:$('margen').value});alert('Guardado.')}
  if(a==='quitarFoto'){foto='';$('foto').value='';$('vistaFoto').removeAttribute('src')}
  if(a==='guardarArt'){const n=$('n').value.trim(),p=Number($('p').value);if(!n||!(p>0))return alert('Escribe el nombre y un precio mayor que 0.');guardar('articulos',x.id,{n,c:$('c').value.trim(),p,costo:Number($('costo').value),k:$('k').value,img:foto});$('d').close()}
  if(a==='borrar'&&confirm('¿Eliminar este artículo?')){deleteDoc(doc(col('articulos'),x.id)).catch(fallo);$('d').close()}
