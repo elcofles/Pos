@@ -39,11 +39,16 @@ summary{padding:8px 0;cursor:pointer}
 .caja{max-width:420px;margin:auto}
 dialog{background:var(--panel);color:var(--texto);border:1px solid var(--linea);border-radius:10px;width:min(94vw,440px)}
 dialog::backdrop{background:#000b}
+textarea{width:100%;font:inherit;color:inherit;background:#424242;border:1px solid var(--linea);border-radius:6px;padding:10px;margin-bottom:10px}
+#impr{display:none;font:12px monospace;color:#000;padding:2mm;white-space:pre-wrap;overflow-wrap:anywhere}
+#impr p{margin:4px 0;text-align:center}#impr div{display:flex;justify-content:space-between;gap:6px}#impr hr{border:0;border-top:1px dashed #000}
+@media print{@page{margin:0}body{background:#fff}body>*{display:none!important}body>#impr{display:block!important}}
 </style>
 </head>
 <body>
 <div id="app"></div>
 <dialog id="d"></dialog>
+<div id="impr"></div>
 <script type="module">
 import {initializeApp} from "https://www.gstatic.com/firebasejs/12.0.0/firebase-app.js";
 import {getAuth,signInWithEmailAndPassword,onAuthStateChanged,signOut} from "https://www.gstatic.com/firebasejs/12.0.0/firebase-auth.js";
@@ -59,7 +64,7 @@ const fallo=e=>alert('No se pudo completar. Revisa las reglas y la conexión.\n'
 const guardar=(c,id,datos)=>{setDoc(id?doc(col(c),id):doc(col(c)),datos).catch(fallo)};
 const total=()=>ticket.items.reduce((s,i)=>s+i.p*i.q,0);
 const vacio=()=>({items:[],tipo:'Comer dentro',nom:'',id:null});
-let articulos=[],tickets=[],ventas=[],vista='ventas',ticket=vacio(),cat='',parar=[],foto='',verTicket=false;
+let articulos=[],tickets=[],ventas=[],vista='ventas',ticket=vacio(),cat='',parar=[],foto='',verTicket=false,recibo={},ultima=null;
 const fondo=a=>a.img?`url(${a.img})`:a.k;
 
 onAuthStateChanged(auth,u=>{
@@ -68,12 +73,13 @@ onAuthStateChanged(auth,u=>{
  const oir=(q,f)=>parar.push(onSnapshot(q,s=>{f(s.docs.map(d=>({...d.data(),id:d.id})));pintar()},fallo));
  oir(col('articulos'),x=>articulos=x.sort((a,b)=>a.n.localeCompare(b.n)));
  oir(col('tickets'),x=>tickets=x);
+ oir(col('config'),x=>recibo=x.find(d=>d.id==='recibo')||{});
  oir(query(col('ventas'),orderBy('fecha','desc'),limit(50)),x=>ventas=x);
  pintar();
 });
 
 function pintar(){
- const menu=[['ventas','Ventas'],['abiertos',`Tickets abiertos (${tickets.length})`],['recibos','Recibos'],['articulos','Artículos']];
+ const menu=[['ventas','Ventas'],['abiertos',`Tickets abiertos (${tickets.length})`],['recibos','Recibos'],['articulos','Artículos'],['config','Recibo']];
  let h='';
  if(vista==='ventas'){
   const cats=[...new Set(articulos.map(a=>a.c).filter(Boolean))];
@@ -81,11 +87,17 @@ function pintar(){
   <div class="panel"><div class="dos"><button class="pri" data-a="pedirNombre" ${total()?'':'disabled'}>Guardar</button><button class="pri" data-a="cobrar" ${total()?'':'disabled'}>Cobrar<br>${plata(total())}</button></div><details ${verTicket||innerWidth>700?'open':''}><summary>Ticket (${ticket.items.reduce((s,i)=>s+i.q,0)})</summary><select id="tipo">${['Comer dentro','Para llevar','A domicilio'].map(t=>`<option ${t===ticket.tipo?'selected':''}>${t}</option>`).join('')}</select>${ticket.items.map((i,x)=>`<div class="fila"><span>${esc(i.n)} x ${i.q}</span>${plata(i.p*i.q)}<button data-menos="${x}">−</button><button data-mas="${x}">+</button></div>`).join('')}<div class="fila"><b>Total</b><b>${plata(total())}</b></div></details></div></div>`;
  }
  if(vista==='abiertos')h=tickets.map(t=>`<div class="fila"><span>${esc(t.nom)}</span><button data-abrir="${t.id}">Abrir</button></div>`).join('')||'<p>No hay tickets abiertos.</p>';
- if(vista==='recibos')h=ventas.map(v=>`<div class="fila"><span>${new Date(v.fecha).toLocaleString('es-CO')}<br><small>${esc(v.items.map(i=>i.q+' '+i.n).join(', '))} (${v.metodo}, ${v.tipo})</small></span><b>${plata(v.total)}</b></div>`).join('')||'<p>Aún no hay ventas.</p>';
+ if(vista==='recibos')h=ventas.map(v=>`<div class="fila"><span>${new Date(v.fecha).toLocaleString('es-CO')}<br><small>${esc(v.items.map(i=>i.q+' '+i.n).join(', '))} (${v.metodo}, ${v.tipo})</small></span><b>${plata(v.total)}</b><button data-imp="${v.id}">Imprimir</button></div>`).join('')||'<p>Aún no hay ventas.</p>';
  if(vista==='articulos')h=`<button class="pri" data-a="nuevo">+ Crear artículo</button>${articulos.map(a=>`<div class="fila"><i class="mini" style="background:${fondo(a)} center/cover"></i><span>${esc(a.n)}<br><small>${esc(a.c)}</small></span>${plata(a.p)}<button data-editar="${a.id}">Editar</button></div>`).join('')}`;
- $('app').innerHTML=`<header><button data-a="menu" aria-label="Menú">☰</button><b>${{ventas:'Ventas',abiertos:'Tickets abiertos',recibos:'Recibos',articulos:'Artículos'}[vista]}</b><button data-vista="abiertos">Tickets (${tickets.length})</button></header><nav><h2>El Perrazaso</h2>${menu.map(([v,t])=>`<button class="${v===vista?'activo':''}" data-vista="${v}">${t}</button>`).join('')}<button data-a="salir">Cerrar sesión</button></nav><main>${h}</main>`;
+ if(vista==='config')h=`<div class="caja"><label>Cabecera (nombre, NIT, dirección, teléfono)<textarea id="cab" rows="5" maxlength="500">${esc(recibo.cab||'')}</textarea></label><label>Pie de página<textarea id="pie" rows="3" maxlength="500">${esc(recibo.pie||'')}</textarea></label><label>Ancho del papel<select id="ancho"><option value="58">58 mm</option><option value="80" ${recibo.ancho==='80'?'selected':''}>80 mm</option></select></label><button class="pri ancho" data-a="guardarRecibo">Guardar</button></div>`;
+ $('app').innerHTML=`<header><button data-a="menu" aria-label="Menú">☰</button><b>${{ventas:'Ventas',abiertos:'Tickets abiertos',recibos:'Recibos',articulos:'Artículos',config:'Datos del recibo'}[vista]}</b><button data-vista="abiertos">Tickets (${tickets.length})</button></header><nav><h2>El Perrazaso</h2>${menu.map(([v,t])=>`<button class="${v===vista?'activo':''}" data-vista="${v}">${t}</button>`).join('')}<button data-a="salir">Cerrar sesión</button></nav><main>${h}</main>`;
 }
 
+function imprimir(v){
+ $('impr').style.width=(recibo.ancho==='80'?72:48)+'mm';
+ $('impr').innerHTML=`<p>${esc(recibo.cab||'')}</p><hr>${new Date(v.fecha).toLocaleString('es-CO')}<br>${esc(v.tipo)}<hr>${v.items.map(i=>`<div><span>${i.q} x ${esc(i.n)}</span><span>${plata(i.p*i.q)}</span></div>`).join('')}<hr><div><b>TOTAL</b><b>${plata(v.total)}</b></div><div><span>${esc(v.metodo)}</span><span>${plata(v.recibido??v.total)}</span></div><div><span>Cambio</span><span>${plata((v.recibido??v.total)-v.total)}</span></div><p>${esc(recibo.pie||'')}</p>`;
+ window.print();
+}
 const abrir=h=>{$('d').innerHTML=h;$('d').showModal()};
 const volver='<button class="ancho" data-a="cerrar">Volver</button>';
 function formulario(a={n:'',c:'',p:'',costo:0,k:'#c62828'}){
@@ -118,6 +130,9 @@ document.addEventListener('click',e=>{
  if(a==='salir')signOut(auth);
  if(a==='cerrar')$('d').close();
  if(a==='nuevo')formulario();
+ if(x.imp)imprimir(ventas.find(v=>v.id===x.imp));
+ if(a==='imprimirUltima')imprimir(ultima);
+ if(a==='guardarRecibo'){guardar('config','recibo',{cab:$('cab').value,pie:$('pie').value,ancho:$('ancho').value});alert('Guardado.')}
  if(a==='quitarFoto'){foto='';$('foto').value='';$('vistaFoto').removeAttribute('src')}
  if(a==='guardarArt'){const n=$('n').value.trim(),p=Number($('p').value);if(!n||!(p>0))return alert('Escribe el nombre y un precio mayor que 0.');guardar('articulos',x.id,{n,c:$('c').value.trim(),p,costo:Number($('costo').value),k:$('k').value,img:foto});$('d').close()}
  if(a==='borrar'&&confirm('¿Eliminar este artículo?')){deleteDoc(doc(col('articulos'),x.id)).catch(fallo);$('d').close()}
@@ -125,9 +140,10 @@ document.addEventListener('click',e=>{
  if(a==='guardarTicket'){const {id,...datos}=ticket;guardar('tickets',id,{...datos,nom:$('nom').value.trim()||'Ticket '+new Date().toLocaleTimeString('es-CO')});ticket=vacio();$('d').close();pintar()}
  if(a==='cobrar')abrir(`<h2>${plata(total())}</h2><label>Efectivo recibido<input id="rec" type="number" value="${total()}"></label><button class="pri ancho" data-a="pagar" data-m="Efectivo">Efectivo</button><button class="ancho" data-a="pagar" data-m="Transferencia">Transferencia</button>${volver}`);
  if(a==='pagar'){const t=total(),r=x.m==='Efectivo'?Number($('rec').value):t;if(r<t)return alert('Faltan '+plata(t-r));
-  guardar('ventas',null,{items:ticket.items,total:t,tipo:ticket.tipo,metodo:x.m,fecha:Date.now()});
+  ultima={items:ticket.items,total:t,recibido:r,tipo:ticket.tipo,metodo:x.m,fecha:Date.now()};
+  guardar('ventas',null,ultima);
   if(ticket.id)deleteDoc(doc(col('tickets'),ticket.id)).catch(fallo);
-  ticket=vacio();pintar();$('d').innerHTML=`<p>Venta registrada. Cambio:</p><h1>${plata(r-t)}</h1><button class="pri ancho" data-a="cerrar">Nueva venta</button>`}
+  ticket=vacio();pintar();$('d').innerHTML=`<p>Venta registrada. Cambio:</p><h1>${plata(r-t)}</h1><button class="ancho" data-a="imprimirUltima">Imprimir recibo</button><button class="pri ancho" data-a="cerrar">Nueva venta</button>`}
 });
 </script>
 </body>
